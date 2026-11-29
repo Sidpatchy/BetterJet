@@ -1,1 +1,113 @@
-# BedJetAppThatDoesn'tSuck
+# BetterJet
+
+An independent, local-first controller for BedJet 3. Native SwiftUI today,
+shared Kotlin Multiplatform protocol logic for a future native Android app.
+BetterJet is a working name, not a claim of trademark availability. BedJet
+is a trademark of its respective owner; this project is not affiliated with it.
+
+**Early development:** the implementation is based on the public protocol
+documentation and has not yet been tested on a physical BedJet or built with
+Xcode. Do not rely on it as your only means of controlling the device.
+
+## Features in the initial implementation
+
+- Direct local Bluetooth discovery, connection and remembered-device reconnection.
+- Dark, bedside-friendly dashboard with target, outlet and room temperatures.
+- Mode, temperature, fan, timer, and existing M1/M2/M3 memory recall.
+- Device-reported temperature and runtime limits; no firmware modifications.
+- Live device status, command confirmation and explicit errors when changes
+  cannot be verified.
+- Fahrenheit and Celsius display, configurable provisional remote-style rounding.
+- Simulation mode and shareable raw status packets for hardware diagnostics.
+- Apple Shortcuts / Siri actions for mode, off, temperature, fan, timer,
+  memory recall, status, and combined configuration.
+- No accounts, telemetry, or cloud service.
+
+## Build
+
+JDK 21 and the checked-in Gradle wrapper are required.
+
+```sh
+./gradlew :shared:jvmTest
+```
+
+If the checkout path contains an apostrophe, Gradle's JVM test worker may
+fail to load classes. Use a checkout path without apostrophes (e.g. `BetterJet`).
+
+On a Mac with Xcode installed:
+
+```sh
+brew install xcodegen
+xcodegen generate --spec iosApp/project.yml
+open iosApp/BetterJet.xcodeproj
+```
+
+The Xcode build phase compiles and links the Kotlin framework automatically.
+Set an appropriate bundle identifier and development team for an on-device
+development build. iOS 17 or later is required.
+
+On Linux, [xcross](https://github.com/Sidpatchy/xcross) also supports building
+the shared framework and SwiftUI host against a locally installed Darwin SDK:
+
+```sh
+xcross compose doctor
+xcross compose build
+```
+
+The Darwin SDK must match the installed Swift toolchain. Xcode remains
+the reference build for App Intents metadata, signing and TestFlight.
+
+GitHub Actions runs the Kotlin tests on Linux and builds unsigned iOS
+simulator and iPhone applications on macOS. The unsigned iPhone artifact
+cannot be installed on a normal iPhone without signing.
+
+See [TestFlight setup](docs/testflight.md) for the optional manual signed
+build/upload workflow, and the [hardware validation checklist](docs/hardware-testing.md)
+for the first physical-device test.
+
+## Architecture
+
+```text
+SwiftUI dashboard / Swift App Intents
+            |
+       BedJetClient (Swift)
+            |
+       BedJetSession (Kotlin)
+       protocol / validation / StateFlow
+            |
+       CoreBluetooth (iOS transport)
+```
+
+`shared/` contains platform-independent wire encoding, status decoding,
+temperature conversion, command validation, and per-device state. It can be
+consumed by a future Android client with its own native BLE transport.
+`iosApp/` owns the iOS transport, UI and App Intents.
+
+## Known limitations and next steps
+
+- Temperature truncation is a hypothesis, not a verified remote mapping.
+- BedJet may stop sending status while off; an unconfirmed command is reported
+  as such instead of guessing that it succeeded.
+- Only one BLE client can connect to a BedJet at a time. Disconnect the
+  official app if needed.
+- Shortcuts target the last connected physical device. Background and
+  locked-screen Bluetooth execution require on-device testing; iOS may
+  suspend or refuse a connection.
+- Combined Shortcut configuration is sequential, not atomic. Earlier
+  successful steps are not rolled back if a later step fails.
+- Multiple units can be discovered and selected, but simultaneous dual-zone
+  management, custom presets, Biorhythm editing, widgets and Android UI are
+  future work.
+
+## License and acknowledgements
+
+GPL-3.0-only, see [LICENSE](LICENSE). Provided without warranty.
+
+Protocol information was referenced from the GPLv3 C++ BedJet implementation
+in [ESPHome](https://github.com/esphome/esphome/tree/dev/esphome/components/bedjet),
+including `bedjet_codec.h`, `bedjet_codec.cpp`, `bedjet_const.h`, and
+`bedjet_hub.h`. Thanks to ESPHome and its contributors for documenting the
+BedJet 3 BLE protocol. The implementation here is in Kotlin and Swift.
+
+Before public App Store distribution, review GPLv3 compatibility with Apple's
+distribution terms and any needed permissions from copyright holders.

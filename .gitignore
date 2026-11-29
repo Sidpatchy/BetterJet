@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+**/build/
+.DS_Store
+iosApp/BetterJet.xcodeproj/
+iosApp/DerivedData/
+iosApp/.build/
+*.xcuserstate
+xcuserdata/
+local.properties
+*.p8
+*.p12
+*.mobileprovision

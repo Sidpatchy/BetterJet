@@ -1,0 +1,49 @@
+# Initial BedJet 3 hardware validation
+
+Record the firmware version, iPhone model, iOS version, and whether the
+physical remote keeps working while the app is connected.
+
+## Connection and basic controls
+
+1. Close/disconnect the official app. Keep the physical remote nearby.
+2. Open BetterJet and select your own BedJet. Check that status appears; if
+   it is idle, use the remote to start a normal mode and check again.
+3. Change mode, target temperature, fan speed and timer on the remote. The
+   app should update without touching its controls.
+4. Test the reverse direction with ordinary, comfortable settings while
+   monitoring the remote. A successful app command should match the remote.
+5. Turn the unit off and check what status is reported. Keep the remote
+   available to stop the unit if a command cannot be confirmed.
+6. Disconnect, reopen the app, and test reconnection. Try briefly going out
+   of Bluetooth range and coming back.
+
+## Temperature mapping
+
+Using a comfortable range in one mode, set adjacent temperatures on the remote.
+For each, record:
+
+| Remote display (°F) | App display (°F) | Raw target step | Exact °F |
+| --- | --- | --- | --- |
+| 78 | | | |
+| 79 | | | |
+| 80 | | | |
+
+The app's Settings → Diagnostics shows the raw step and mathematical °F.
+Try switching the **Truncate Fahrenheit** option; note which matches each
+remote value. Share the table or the status packet with the developer only
+if you choose to do so.
+
+## Shortcuts
+
+After connecting at least once, open Shortcuts and add BetterJet actions.
+Test with the app visible first, then with it backgrounded, then with the
+phone locked. Check each outcome against the remote.
+
+- Set mode, target temperature, fan speed and timer.
+- Get status and use its returned text in a subsequent action.
+- Turn off.
+- Try a combined configuration with limits appropriate to the chosen mode.
+- Try a saved memory only if you know its contents.
+
+Record confirmation errors and whether the physical device actually changed.
+Do not assume success just because a BLE packet was written.

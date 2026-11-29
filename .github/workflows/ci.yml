@@ -1,0 +1,59 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shared:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :shared:jvmTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-test-results
+          path: shared/build/reports/tests/jvmTest
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate --spec iosApp/project.yml
+      - name: Build iOS simulator
+        run: |
+          xcodebuild -project iosApp/BetterJet.xcodeproj -scheme BetterJet \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath iosApp/DerivedData \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build
+      - name: Build iPhone
+        run: |
+          xcodebuild -project iosApp/BetterJet.xcodeproj -scheme BetterJet \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath iosApp/DerivedData \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned builds
+        run: |
+          ditto -c -k --keepParent iosApp/DerivedData/Build/Products/Debug-iphonesimulator/BetterJet.app "$RUNNER_TEMP/BetterJet-simulator.zip"
+          ditto -c -k --keepParent iosApp/DerivedData/Build/Products/Debug-iphoneos/BetterJet.app "$RUNNER_TEMP/BetterJet-iphone-unsigned.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ios-builds
+          path: |
+            ${{ runner.temp }}/BetterJet-simulator.zip
+            ${{ runner.temp }}/BetterJet-iphone-unsigned.zip
