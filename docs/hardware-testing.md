@@ -67,3 +67,20 @@ Do not assume success just because a BLE packet was written.
   last-requested indicator; verify the actual program on the remote.
 - Check firmware and program names, LEDs and mute in Settings. Missing
   metadata is reported as unavailable; share diagnostics if needed.
+
+## Android first-device validation
+
+- Install the debug APK on Android 12 or newer. Deny Nearby devices permission
+  initially and check that demo mode still works; then grant it and scan.
+- Select, rename, disconnect, reconnect and forget a unit. Verify switching
+  devices does not replay pending commands on the new connection.
+- Check the above responsive-control and settings tests on Android, including
+  rapid taps followed by Off. Verify the actual device, not just the UI.
+- Return to the app after a connection loss or power cycle and check clock sync.
+- Check that M1–M3/Biorhythm names populate automatically after connection.
+  Refresh device information manually and share diagnostics if names or flags
+  are missing. Android background execution is not guaranteed.
+- Prefer the optimized preview APK when evaluating scrolling and animations.
+  In demo mode, test rapid temperature taps in both directions, transitions
+  across multiple digits, Celsius/Fahrenheit switching, and the system's
+  reduced-animation setting. Actual device settings should remain untouched.

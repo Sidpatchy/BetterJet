@@ -34,7 +34,7 @@ targets:
       - name: Build Kotlin shared framework
         script: |
           cd "$SRCROOT/.."
-          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+          ./gradlew -PenableAndroid=false :shared:embedAndSignAppleFrameworkForXcode
         basedOnDependencyAnalysis: false
         showEnvVars: false
 schemes:

@@ -1,8 +1,8 @@
 # BetterJet
 
 BetterJet is an independent, unofficial, local-first controller designed
-to be compatible with **BedJet 3** hardware. It uses native SwiftUI today
-and shared Kotlin Multiplatform protocol logic for a future native Android app.
+to be compatible with **BedJet 3** hardware. It uses native SwiftUI on iOS
+and Jetpack Compose on Android, with shared Kotlin Multiplatform protocol logic.
 
 **We are not BedJet.** BetterJet is not affiliated with, endorsed by,
 or supported by BedJet or its manufacturer. BedJet is a trademark of its
@@ -17,16 +17,16 @@ to experiment with it, but this is a hobby project, not a professionally
 developed or supported product. Use it at your own discretion.
 
 **Early development:** the implementation is based on the public protocol
-documentation. The shared framework and SwiftUI executable have been
-cross-compiled and linked for arm64 iOS 17 on Linux, but have not yet been
-tested on a physical BedJet or built with Xcode. Do not rely on the app as
-your only means of controlling the device.
+documentation. Basic iOS Bluetooth control has been tested on a physical
+BedJet through TestFlight. The Android client is new and needs on-device
+validation. Do not rely on the app as your only means of controlling the device.
 
 ## Features in the initial implementation
 
 - Direct local Bluetooth discovery, connection and remembered-device reconnection.
 - Dark, bedside-friendly dashboard with target, outlet and room temperatures.
 - Native Liquid Glass controls on iOS 26 and newer, with an iOS 17 fallback.
+- Native Material 3 controls on Android 12 and newer.
 - Mode, temperature, fan, timer, and existing M1/M2/M3 memory recall.
 - Device-reported temperature and runtime limits; no firmware modifications.
 - Live device status, command confirmation and explicit errors when changes
@@ -46,7 +46,7 @@ your only means of controlling the device.
 JDK 21 and the checked-in Gradle wrapper are required.
 
 ```sh
-./gradlew :shared:jvmTest
+./gradlew -PenableAndroid=false :shared:jvmTest
 ```
 
 If the checkout path contains an apostrophe, Gradle's JVM test worker may
@@ -81,7 +81,36 @@ On newer Apple SDKs, SwiftUI's `@State` macro also needs a compatible
 OpenAppleMacrosServer when compiling outside Xcode.
 
 GitHub Actions runs the Kotlin tests on Linux and builds iOS simulator
-applications and an unsigned release IPA on macOS.
+applications and an unsigned release IPA using the Xcode 27 runner.
+TestFlight uses the same iOS 27+ SDK while retaining iOS 17 as the minimum
+deployment target.
+
+### Android
+
+Install JDK 21 and the Android SDK (platform 37.0 and build tools 37.0.0),
+then set `ANDROID_HOME` or configure `sdk.dir` in `local.properties`.
+
+```sh
+./gradlew -PenableAndroid=true :androidApp:assembleDebug :androidApp:lintDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+For normal UI and performance testing, prefer the optimized preview APK
+(non-debuggable, minified, signed with the local debug key):
+
+```sh
+./gradlew -PenableAndroid=true :androidApp:assemblePreview
+adb install -r androidApp/build/outputs/apk/preview/androidApp-preview.apk
+```
+
+Both APKs are also available from successful CI runs as
+`BetterJet-android-debug` and `BetterJet-android-preview`. The two variants
+can replace one another if they use the same signing key. Android 12
+(API 31) or newer is required.
+Allow Nearby devices when connecting to a real BedJet; demo mode does not
+require Bluetooth permission. Device information is fetched automatically
+on connection and can be refreshed from Settings. Android voice/automation
+integrations are not implemented yet.
 
 ### Sideloading
 
@@ -101,20 +130,21 @@ for the first physical-device test.
 ## Architecture
 
 ```text
-SwiftUI dashboard / Swift App Intents
-            |
-       BedJetClient (Swift)
-            |
-       BedJetSession (Kotlin)
-       protocol / validation / StateFlow
-            |
-       CoreBluetooth (iOS transport)
+SwiftUI / App Intents                 Jetpack Compose
+         |                                   |
+BedJetClient (Swift)               BedJetAndroidClient (Kotlin)
+         |                                   |
+CoreBluetooth (iOS)                  Android BluetoothGatt
+         \                                   /
+          BedJetSession / TemperatureQueue
+          shared Kotlin protocol / validation
 ```
 
 `shared/` contains platform-independent wire encoding, status decoding,
-temperature conversion, command validation, and per-device state. It can be
-consumed by a future Android client with its own native BLE transport.
+temperature conversion, command validation, and per-device state.
 `iosApp/` owns the iOS transport, UI and App Intents.
+`androidApp/` owns the Android GATT transport, UI, runtime permissions and local
+device preferences. Both use the same shared protocol and temperature queue.
 
 ## Known limitations and next steps
 
@@ -130,7 +160,7 @@ consumed by a future Android client with its own native BLE transport.
   successful steps are not rolled back if a later step fails.
 - Multiple units can be discovered, remembered and selected, but simultaneous
   dual-zone management, device memory and Biorhythm editing, widgets and Android
-  UI are future work. The public protocol documents memory/Biorhythm recall
+  automation are future work. The public protocol documents memory/Biorhythm recall
   and metadata, but not the program write payload; no speculative writes are used.
 
 ## License and acknowledgements
@@ -144,6 +174,9 @@ including `bedjet_codec.h`, `bedjet_codec.cpp`, `bedjet_const.h`, and
 BedJet 3 BLE protocol. The implementation here is in Kotlin and Swift.
 Device clock, metadata, and Biorhythm recall support also reference the
 [enhanced-bedjet BLE protocol documentation](https://github.com/duoi/enhanced-bedjet/blob/main/docs/BEDJET_BLE_API_REFERENCE.md).
+
+Android uses Google's [Material Symbols](https://github.com/google/material-design-icons)
+under the Apache 2.0 license (bundled in the Android app).
 
 Before public App Store distribution, review GPLv3 compatibility with Apple's
 distribution terms and any needed permissions from copyright holders.

@@ -17,22 +17,49 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :shared:jvmTest
+      - run: ./gradlew -PenableAndroid=false :shared:jvmTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: shared-test-results
           path: shared/build/reports/tests/jvmTest
 
-  ios:
-    runs-on: macos-15
+  android:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26.3
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      - run: ./gradlew -PenableAndroid=true :androidApp:assembleDebug :androidApp:assemblePreview :androidApp:lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterJet-android-debug
+          path: androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterJet-android-preview
+          path: androidApp/build/outputs/apk/preview/androidApp-preview.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify iOS 27 SDK
         run: |
-          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $sdk_version"
+          if [ "${sdk_version%%.*}" -lt 27 ]; then
+            echo "::error::iOS SDK 27 or newer is required"
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
