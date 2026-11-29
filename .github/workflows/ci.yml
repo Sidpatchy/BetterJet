@@ -41,19 +41,32 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath iosApp/DerivedData \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build
-      - name: Build iPhone
+      - name: Build unsigned iPhone release
         run: |
           xcodebuild -project iosApp/BetterJet.xcodeproj -scheme BetterJet \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath iosApp/DerivedData \
-            CODE_SIGNING_ALLOWED=NO build
-      - name: Package unsigned builds
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package unsigned IPA
         run: |
-          ditto -c -k --keepParent iosApp/DerivedData/Build/Products/Debug-iphonesimulator/BetterJet.app "$RUNNER_TEMP/BetterJet-simulator.zip"
-          ditto -c -k --keepParent iosApp/DerivedData/Build/Products/Debug-iphoneos/BetterJet.app "$RUNNER_TEMP/BetterJet-iphone-unsigned.zip"
+          staging="$(mktemp -d "$RUNNER_TEMP/betterjet-ipa.XXXXXX")"
+          mkdir "$staging/Payload"
+          ditto iosApp/DerivedData/Build/Products/Release-iphoneos/BetterJet.app "$staging/Payload/BetterJet.app"
+          ditto -c -k --keepParent "$staging/Payload" "$RUNNER_TEMP/BetterJet.ipa"
+          unzip -tq "$RUNNER_TEMP/BetterJet.ipa"
+          unzip -Z1 "$RUNNER_TEMP/BetterJet.ipa" | grep -Fx 'Payload/BetterJet.app/Info.plist'
+      - name: Package simulator build
+        run: ditto -c -k --keepParent iosApp/DerivedData/Build/Products/Debug-iphonesimulator/BetterJet.app "$RUNNER_TEMP/BetterJet-simulator.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-ios-builds
-          path: |
-            ${{ runner.temp }}/BetterJet-simulator.zip
-            ${{ runner.temp }}/BetterJet-iphone-unsigned.zip
+          name: BetterJet-unsigned-ipa
+          path: ${{ runner.temp }}/BetterJet.ipa
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterJet-simulator
+          path: ${{ runner.temp }}/BetterJet-simulator.zip
+          if-no-files-found: error
+          compression-level: 0

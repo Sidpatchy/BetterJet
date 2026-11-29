@@ -26,6 +26,7 @@ your only means of controlling the device.
 
 - Direct local Bluetooth discovery, connection and remembered-device reconnection.
 - Dark, bedside-friendly dashboard with target, outlet and room temperatures.
+- Native Liquid Glass controls on iOS 26 and newer, with an iOS 17 fallback.
 - Mode, temperature, fan, timer, and existing M1/M2/M3 memory recall.
 - Device-reported temperature and runtime limits; no firmware modifications.
 - Live device status, command confirmation and explicit errors when changes
@@ -75,9 +76,19 @@ they can build `BedJetCore.framework` but cannot compile BetterJet's UI.
 On newer Apple SDKs, SwiftUI's `@State` macro also needs a compatible
 OpenAppleMacrosServer when compiling outside Xcode.
 
-GitHub Actions runs the Kotlin tests on Linux and builds unsigned iOS
-simulator and iPhone applications on macOS. The unsigned iPhone artifact
-cannot be installed on a normal iPhone without signing.
+GitHub Actions runs the Kotlin tests on Linux and builds iOS simulator
+applications and an unsigned release IPA on macOS.
+
+### Sideloading
+
+1. Open the repository's **Actions** tab and select a successful **Build and test** run.
+2. Download and extract the `BetterJet-unsigned-ipa` artifact to obtain `BetterJet.ipa`.
+3. Import the IPA into your preferred sideloading/signing tool, such as AltStore
+   or SideStore, and sign it using your own Apple account.
+
+The IPA contains an unsigned `Payload/BetterJet.app`; it cannot be directly
+installed on a normal iPhone without signing. No Apple signing credentials
+are required for the ordinary CI build.
 
 See [TestFlight setup](docs/testflight.md) for the optional manual signed
 build/upload workflow, and the [hardware validation checklist](docs/hardware-testing.md)

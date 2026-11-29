@@ -172,7 +172,7 @@ struct Dashboard: View {
             Image(systemName: icon)
                 .font(.title2.weight(.semibold))
                 .frame(width: 56, height: 56)
-                .background(.white.opacity(0.08), in: Circle())
+                .temperatureControlBackground()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -325,6 +325,19 @@ struct Dashboard: View {
 }
 
 private extension View {
+    @ViewBuilder
+    func temperatureControlBackground() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            background(.white.opacity(0.08), in: Circle())
+        }
+        #else
+        background(.white.opacity(0.08), in: Circle())
+        #endif
+    }
+
     func panel() -> some View {
         padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
