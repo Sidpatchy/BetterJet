@@ -17,6 +17,11 @@ physical remote keeps working while the app is connected.
 6. Disconnect, reopen the app, and test reconnection. Try briefly going out
    of Bluetooth range and coming back.
 
+If connection fails during Bluetooth control discovery, open Settings →
+Diagnostics and use **Share Bluetooth diagnostics**. The report lists the
+characteristic UUIDs, advertised read/write/notification properties, and
+discovery errors from the most recent connection attempt.
+
 ## Temperature mapping
 
 Using a comfortable range in one mode, set adjacent temperatures on the remote.

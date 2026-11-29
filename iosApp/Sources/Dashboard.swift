@@ -302,6 +302,14 @@ struct Dashboard: View {
                 }
                 .disabled(client.sending)
                 Section("Diagnostics") {
+                    if !client.bluetoothDiagnostics.isEmpty {
+                        Text(client.bluetoothDiagnostics)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                        ShareLink(item: client.bluetoothDiagnostics) {
+                            Label("Share Bluetooth diagnostics", systemImage: "square.and.arrow.up")
+                        }
+                    }
                     if let r = client.reading {
                         LabeledContent("Raw target step", value: "\(r.target)")
                         LabeledContent("Exact °F", value: Temperature.shared.fahrenheit(step: Int32(r.target)).formatted())

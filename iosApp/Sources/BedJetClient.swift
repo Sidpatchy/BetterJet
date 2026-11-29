@@ -103,6 +103,8 @@ final class BedJetClient: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var command: CBCharacteristic?
     private var statusCharacteristic: CBCharacteristic?
+    private var awaitingWriteResponse = false
+    private var writeResponse: Result<Void, Error>?
     private var candidates: [UUID: CBPeripheral] = [:]
     private var continuationDeadline: Date?
     private var connectTimeout: Task<Void, Never>?
@@ -120,6 +122,7 @@ final class BedJetClient: NSObject, ObservableObject {
     @Published private(set) var sending = false
     @Published private(set) var demo = false
     @Published private(set) var packetHex = ""
+    @Published private(set) var bluetoothDiagnostics = ""
     @Published var errorMessage: String?
 
     private var savedID: UUID? {
@@ -164,6 +167,7 @@ final class BedJetClient: NSObject, ObservableObject {
         central.stopScan()
         if peripheral != nil { stopConnection() }
         peripheral = candidate
+        bluetoothDiagnostics = ""
         deviceName = candidate.name ?? "BedJet"
         connection = "Connecting…"
         candidate.delegate = self
@@ -182,6 +186,8 @@ final class BedJetClient: NSObject, ObservableObject {
         ready = false
         command = nil
         statusCharacteristic = nil
+        awaitingWriteResponse = false
+        writeResponse = nil
         continuationDeadline = nil
         lastStatus = nil
         session.reset()
@@ -238,16 +244,48 @@ final class BedJetClient: NSObject, ObservableObject {
         guard ready else { throw ControlError.unavailable }
         if demo { return }
         guard let peripheral, let command else { throw ControlError.unavailable }
+        let data = Data(kotlinBytes: packet)
         let deadline = Date().addingTimeInterval(3)
-        while !peripheral.canSendWriteWithoutResponse {
-            guard ready, self.peripheral === peripheral, Date() < deadline else {
-                throw ControlError.unavailable
+        if command.properties.contains(.writeWithoutResponse) {
+            while !peripheral.canSendWriteWithoutResponse {
+                guard ready, self.peripheral === peripheral, Date() < deadline else {
+                    throw ControlError.unavailable
+                }
+                try await Task.sleep(for: .milliseconds(50))
             }
-            try await Task.sleep(for: .milliseconds(50))
+            try Task.checkCancellation()
+            guard ready, self.peripheral === peripheral else { throw ControlError.unavailable }
+            peripheral.writeValue(data, for: command, type: .withoutResponse)
+        } else if command.properties.contains(.write) {
+            try Task.checkCancellation()
+            guard !awaitingWriteResponse else { throw ControlError.busy }
+            awaitingWriteResponse = true
+            writeResponse = nil
+            defer {
+                awaitingWriteResponse = false
+                writeResponse = nil
+            }
+            peripheral.writeValue(data, for: command, type: .withResponse)
+            do {
+                while writeResponse == nil {
+                    guard ready, self.peripheral === peripheral, Date() < deadline else {
+                        throw ControlError.unconfirmed
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                try writeResponse?.get()
+            } catch {
+                // If the acknowledgement never arrived, disconnect so a late
+                // callback cannot be mistaken for a subsequent command's result.
+                if writeResponse == nil, self.peripheral === peripheral {
+                    stopConnection()
+                    connection = "Command acknowledgement interrupted"
+                }
+                throw error
+            }
+        } else {
+            throw ControlError.unavailable
         }
-        try Task.checkCancellation()
-        guard ready, self.peripheral === peripheral else { throw ControlError.unavailable }
-        peripheral.writeValue(Data(kotlinBytes: packet), for: command, type: .withoutResponse)
     }
 
     private func perform(_ packet: KotlinByteArray?, matches: (Reading) -> Bool,
@@ -410,19 +448,45 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
         guard error == nil, let service = peripheral.services?.first(where: {
             $0.uuid == CBUUID(string: wire.serviceUuid)
         }) else {
+            bluetoothDiagnostics = "BedJet service discovery: \(error?.localizedDescription ?? "Expected service not found")"
             stopConnection()
             connection = "Not a supported BedJet"
             return
         }
-        peripheral.discoverCharacteristics([CBUUID(string: wire.statusUuid), CBUUID(string: wire.commandUuid)], for: service)
+        // Discover all characteristics of the known BedJet service so an
+        // unsupported firmware can be diagnosed without guessing UUIDs.
+        peripheral.discoverCharacteristics(nil, for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard self.peripheral === peripheral else { return }
         command = service.characteristics?.first { $0.uuid == CBUUID(string: wire.commandUuid) }
         statusCharacteristic = service.characteristics?.first { $0.uuid == CBUUID(string: wire.statusUuid) }
-        guard error == nil, let command, command.properties.contains(.writeWithoutResponse),
-              let statusCharacteristic, statusCharacteristic.properties.contains(.notify) else {
+        let details = (service.characteristics ?? []).map {
+            "\($0.uuid.uuidString): \($0.properties.diagnosticDescription)"
+        }
+        bluetoothDiagnostics = (["Service: \(service.uuid.uuidString)"] + details.sorted()).joined(separator: "\n")
+        let issue: String?
+        if let error {
+            issue = "Characteristic discovery failed: \(error.localizedDescription)"
+        } else if let command, let statusCharacteristic {
+            if command.properties.intersection([.write, .writeWithoutResponse]).isEmpty {
+                issue = "Command characteristic is not writable"
+            } else if statusCharacteristic.properties.intersection([.notify, .indicate]).isEmpty {
+                issue = "Status characteristic has no notifications or indications"
+            } else {
+                issue = nil
+            }
+        } else {
+            issue = "Expected command or status characteristic missing"
+        }
+        if let issue {
+            bluetoothDiagnostics += "\n\(issue)"
+            stopConnection()
+            connection = issue
+            return
+        }
+        guard let statusCharacteristic else {
             stopConnection()
             connection = "Unsupported Bluetooth controls"
             return
@@ -433,6 +497,7 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard self.peripheral === peripheral, characteristic === statusCharacteristic else { return }
         guard error == nil, characteristic.isNotifying else {
+            bluetoothDiagnostics += "\nStatus subscription: \(error?.localizedDescription ?? "Not subscribed")"
             stopConnection()
             connection = "Status subscription failed"
             return
@@ -442,6 +507,15 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
         ready = true
         connection = "Connected"
         if characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic === command, awaitingWriteResponse else { return }
+        if let error {
+            writeResponse = .failure(error)
+        } else {
+            writeResponse = .success(())
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -467,5 +541,19 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
             guard Date() < deadline else { return }
             if session.receiveContinuation(bytes: bytes) { publishStatus() }
         }
+    }
+}
+
+private extension CBCharacteristicProperties {
+    var diagnosticDescription: String {
+        let flags: [(CBCharacteristicProperties, String)] = [
+            (.read, "read"), (.write, "write"), (.writeWithoutResponse, "write without response"),
+            (.notify, "notify"), (.indicate, "indicate"), (.broadcast, "broadcast"),
+            (.authenticatedSignedWrites, "signed writes"),
+            (.extendedProperties, "extended"), (.notifyEncryptionRequired, "notify encryption required"),
+            (.indicateEncryptionRequired, "indicate encryption required")
+        ]
+        let names = flags.filter { contains($0.0) }.map(\.1).joined(separator: ", ")
+        return String(format: "0x%02X", rawValue) + " [\(names)]"
     }
 }
