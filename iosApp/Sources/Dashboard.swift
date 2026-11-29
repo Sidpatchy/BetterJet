@@ -312,7 +312,7 @@ struct Dashboard: View {
                     }
                 }
                 Section("About") {
-                    Text("BetterJet is an independent, open-source app for BedJet 3. Not affiliated with BedJet.")
+                    Text("BetterJet is an independent, unofficial app designed for compatibility with BedJet 3. We are not BedJet. Not affiliated with, endorsed by, or supported by BedJet.")
                     Text("GPL-3.0-only · Provided without warranty.")
                     Text("Copyright © 2026 BetterJet contributors")
                     Link("Source code and license", destination: URL(string: "https://github.com/Sidpatchy/BedJetAppThatDoesn-tSuck")!)

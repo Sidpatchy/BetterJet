@@ -1,9 +1,20 @@
 # BetterJet
 
-An independent, local-first controller for BedJet 3. Native SwiftUI today,
-shared Kotlin Multiplatform protocol logic for a future native Android app.
-BetterJet is a working name, not a claim of trademark availability. BedJet
-is a trademark of its respective owner; this project is not affiliated with it.
+BetterJet is an independent, unofficial, local-first controller designed
+to be compatible with **BedJet 3** hardware. It uses native SwiftUI today
+and shared Kotlin Multiplatform protocol logic for a future native Android app.
+
+**We are not BedJet.** BetterJet is not affiliated with, endorsed by,
+or supported by BedJet or its manufacturer. BedJet is a trademark of its
+respective owner and is referenced solely to identify compatible hardware.
+BetterJet is a working name, not a claim of trademark availability.
+
+## A note on this project
+
+BetterJet is fully vibe-coded with AI assistance and is primarily intended
+for personal use. The source is available under GPLv3 for anyone who wants
+to experiment with it, but this is a hobby project, not a professionally
+developed or supported product. Use it at your own discretion.
 
 **Early development:** the implementation is based on the public protocol
 documentation. The shared framework and SwiftUI executable have been
