@@ -32,6 +32,10 @@ your only means of controlling the device.
 - Live device status, command confirmation and explicit errors when changes
   cannot be verified.
 - Fahrenheit and Celsius display, configurable provisional remote-style rounding.
+- Instant temperature adjustment with a bounded latest-wins command queue.
+- Remembered and renameable devices, automatic local clock sync, and a native device picker.
+- Device memory and Biorhythm names and recall, firmware information, LED and beep settings where reported by the device.
+- Human-readable runtime limits, quick timer presets and end-time estimates.
 - Simulation mode and shareable raw status packets for hardware diagnostics.
 - Apple Shortcuts / Siri actions for mode, off, temperature, fan, timer,
   memory recall, status, and combined configuration.
@@ -124,9 +128,10 @@ consumed by a future Android client with its own native BLE transport.
   suspend or refuse a connection.
 - Combined Shortcut configuration is sequential, not atomic. Earlier
   successful steps are not rolled back if a later step fails.
-- Multiple units can be discovered and selected, but simultaneous dual-zone
-  management, custom presets, Biorhythm editing, widgets and Android UI are
-  future work.
+- Multiple units can be discovered, remembered and selected, but simultaneous
+  dual-zone management, device memory and Biorhythm editing, widgets and Android
+  UI are future work. The public protocol documents memory/Biorhythm recall
+  and metadata, but not the program write payload; no speculative writes are used.
 
 ## License and acknowledgements
 
@@ -137,6 +142,8 @@ in [ESPHome](https://github.com/esphome/esphome/tree/dev/esphome/components/bedj
 including `bedjet_codec.h`, `bedjet_codec.cpp`, `bedjet_const.h`, and
 `bedjet_hub.h`. Thanks to ESPHome and its contributors for documenting the
 BedJet 3 BLE protocol. The implementation here is in Kotlin and Swift.
+Device clock, metadata, and Biorhythm recall support also reference the
+[enhanced-bedjet BLE protocol documentation](https://github.com/duoi/enhanced-bedjet/blob/main/docs/BEDJET_BLE_API_REFERENCE.md).
 
 Before public App Store distribution, review GPLv3 compatibility with Apple's
 distribution terms and any needed permissions from copyright holders.

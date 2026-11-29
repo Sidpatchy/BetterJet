@@ -52,3 +52,18 @@ phone locked. Check each outcome against the remote.
 
 Record confirmation errors and whether the physical device actually changed.
 Do not assume success just because a BLE packet was written.
+
+## Responsive controls and device settings
+
+- In both demo and real mode, tap minus and plus repeatedly. Every accepted
+  tap should change the displayed temperature immediately; the device should
+  converge to the final value without replaying each intermediate tap.
+- Switch modes or turn off while a setpoint is pending. Verify the pending
+  change is discarded. While off, the target reads `--°`, but room and outlet
+  readings remain visible (marked last known when stale).
+- Check the clock after a safe power cycle and reconnection. The app reports
+  the time update was sent, but the physical remote is the confirmation.
+- Try a known M1–M3 memory and existing Biorhythm. Selection is only a
+  last-requested indicator; verify the actual program on the remote.
+- Check firmware and program names, LEDs and mute in Settings. Missing
+  metadata is reported as unavailable; share diagnostics if needed.

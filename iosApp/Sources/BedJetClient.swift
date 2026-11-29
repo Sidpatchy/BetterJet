@@ -47,6 +47,10 @@ struct Reading: Equatable {
     var maxMinutes: Int
     var minTarget: Int
     var maxTarget: Int
+    var ledEnabled: Bool?
+    var beepsMuted: Bool?
+    var bioStep: Int?
+    var notification: Int?
 
     init(status: BedJetStatus) {
         mode = Mode(rawValue: status.modeCode) ?? .off
@@ -58,6 +62,10 @@ struct Reading: Equatable {
         maxMinutes = Int(status.maxRuntimeMinutes)
         minTarget = Int(status.minTargetStep)
         maxTarget = Int(status.maxTargetStep)
+        ledEnabled = status.ledEnabled?.boolValue
+        beepsMuted = status.beepsMuted?.boolValue
+        bioStep = status.bioSequenceStep.map { Int($0.intValue) }
+        notification = status.notificationCode.map { Int($0.intValue) }
     }
 
     var adjustable: Bool { [.heat, .extendedHeat, .cool, .dry].contains(mode) }
@@ -66,6 +74,11 @@ struct Reading: Equatable {
 struct NearbyDevice: Identifiable {
     let id: UUID
     let name: String
+}
+
+struct SavedDevice: Identifiable, Codable {
+    let id: UUID
+    var name: String
 }
 
 enum ControlError: LocalizedError {
@@ -99,10 +112,19 @@ final class BedJetClient: NSObject, ObservableObject {
     static let shared = BedJetClient()
     private let session = BedJetSession()
     private let wire = BedJetProtocol.shared
+    private let temperatureQueue = TemperatureQueue()
+    private var targetTask: Task<Void, Never>?
+    private var cancellingTargets = false
+    private var setupTask: Task<Void, Never>?
+    private var metadataFailedIDs = Set<UUID>()
+    private var manualDiscovery = false
     private lazy var central = CBCentralManager(delegate: self, queue: nil)
     private var peripheral: CBPeripheral?
     private var command: CBCharacteristic?
     private var statusCharacteristic: CBCharacteristic?
+    private var biodataCharacteristic: CBCharacteristic?
+    private var metadataResponse: Data?
+    private var awaitingMetadata = false
     private var awaitingWriteResponse = false
     private var writeResponse: Result<Void, Error>?
     private var candidates: [UUID: CBPeripheral] = [:]
@@ -115,6 +137,11 @@ final class BedJetClient: NSObject, ObservableObject {
     private let preferenceKey = "savedBedJetID"
 
     @Published private(set) var devices: [NearbyDevice] = []
+    @Published private(set) var rememberedDevices: [SavedDevice] =
+        UserDefaults.standard.data(forKey: "rememberedBedJets")
+            .flatMap { try? JSONDecoder().decode([SavedDevice].self, from: $0) } ?? []
+    @Published private(set) var activeDeviceID: UUID?
+    @Published private(set) var scanning = false
     @Published private(set) var reading: Reading?
     @Published private(set) var ready = false
     @Published private(set) var connection = "Not connected"
@@ -123,11 +150,24 @@ final class BedJetClient: NSObject, ObservableObject {
     @Published private(set) var demo = false
     @Published private(set) var packetHex = ""
     @Published private(set) var bluetoothDiagnostics = ""
+    @Published private(set) var pendingTarget: Int?
+    @Published private(set) var selectedMemory: Int?
+    @Published private(set) var selectedBiorhythm: Int?
+    @Published private(set) var memoryNames: [String?] = [nil, nil, nil]
+    @Published private(set) var biorhythmNames: [String?] = [nil, nil, nil]
+    @Published private(set) var firmwareVersion: String?
+    @Published private(set) var lastClockSync: Date?
+    @Published private(set) var clockSyncMessage: String?
     @Published var errorMessage: String?
 
     private var savedID: UUID? {
         UserDefaults.standard.string(forKey: preferenceKey).flatMap(UUID.init(uuidString:))
     }
+
+    var temperatureControlsEnabled: Bool {
+        ready && reading?.adjustable == true && !cancellingTargets && (!sending || targetTask != nil)
+    }
+    var controlsBusy: Bool { sending && targetTask == nil }
 
     func start() {
         guard !demo else { return }
@@ -135,40 +175,91 @@ final class BedJetClient: NSObject, ObservableObject {
         if central.state == .poweredOn, peripheral == nil, !central.isScanning { discoverSavedOrScan() }
     }
 
+    func foreground() {
+        guard !demo else { return }
+        if !ready { start() }
+        else if UserDefaults.standard.object(forKey: "autoClockSync") as? Bool ?? true,
+                lastClockSync.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
+            scheduleSetup(includeMetadata: false)
+        }
+    }
+
     private func discoverSavedOrScan() {
         if let id = savedID, let known = central.retrievePeripherals(withIdentifiers: [id]).first {
             connect(known)
         } else {
-            scan(clearSavedDevice: false)
+            scan()
         }
     }
 
-    func scan(clearSavedDevice: Bool = true) {
-        stopConnection()
-        demo = false
-        if clearSavedDevice { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+    func scan() {
+        startDiscovery()
+    }
+
+    func beginPickerScan() {
+        manualDiscovery = true
+        startDiscovery()
+    }
+
+    func endPickerScan() {
+        manualDiscovery = false
+        central.stopScan()
+        scanning = false
+    }
+
+    private func startDiscovery() {
         guard central.state == .poweredOn else {
-            connection = "Bluetooth unavailable"
+            if !ready { connection = "Bluetooth unavailable" }
             return
         }
         devices = []
         candidates = [:]
-        connection = "Looking for BedJets…"
+        if !ready, peripheral == nil { connection = "Looking for BedJets…" }
+        scanning = true
         // Some firmware versions may advertise the name but not the service UUID.
         central.scanForPeripherals(withServices: nil)
     }
 
     func select(_ id: UUID) {
-        guard let candidate = candidates[id] else { return }
+        if activeDeviceID == id, ready { endPickerScan(); return }
+        guard let candidate = candidates[id] ?? central.retrievePeripherals(withIdentifiers: [id]).first else {
+            connection = "Device not found"
+            return
+        }
+        demo = false
+        manualDiscovery = false
         connect(candidate)
+    }
+
+    private func storeDevices() {
+        if let data = try? JSONEncoder().encode(rememberedDevices) {
+            UserDefaults.standard.set(data, forKey: "rememberedBedJets")
+        }
+    }
+
+    func renameDevice(_ id: UUID, name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = rememberedDevices.firstIndex(where: { $0.id == id }) else { return }
+        rememberedDevices[index].name = name
+        if activeDeviceID == id { deviceName = name }
+        storeDevices()
+    }
+
+    func forgetDevice(_ id: UUID) {
+        if activeDeviceID == id { disconnect() }
+        rememberedDevices.removeAll { $0.id == id }
+        if savedID == id { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+        storeDevices()
     }
 
     private func connect(_ candidate: CBPeripheral) {
         central.stopScan()
+        scanning = false
         if peripheral != nil { stopConnection() }
         peripheral = candidate
+        activeDeviceID = candidate.identifier
         bluetoothDiagnostics = ""
-        deviceName = candidate.name ?? "BedJet"
+        deviceName = rememberedDevices.first(where: { $0.id == candidate.identifier })?.name ?? candidate.name ?? "BedJet"
         connection = "Connecting…"
         candidate.delegate = self
         central.connect(candidate)
@@ -183,9 +274,16 @@ final class BedJetClient: NSObject, ObservableObject {
 
     private func clearSession() {
         connectionGeneration += 1
+        cancelTargetQueue()
+        targetTask?.cancel()
+        setupTask?.cancel()
         ready = false
+        activeDeviceID = nil
         command = nil
         statusCharacteristic = nil
+        biodataCharacteristic = nil
+        awaitingMetadata = false
+        metadataResponse = nil
         awaitingWriteResponse = false
         writeResponse = nil
         continuationDeadline = nil
@@ -193,12 +291,20 @@ final class BedJetClient: NSObject, ObservableObject {
         session.reset()
         reading = nil
         packetHex = ""
+        selectedMemory = nil
+        selectedBiorhythm = nil
+        memoryNames = [nil, nil, nil]
+        biorhythmNames = [nil, nil, nil]
+        firmwareVersion = nil
+        lastClockSync = nil
+        clockSyncMessage = nil
     }
 
     private func stopConnection() {
         reconnectTask?.cancel()
         connectTimeout?.cancel()
         central.stopScan()
+        scanning = false
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         peripheral = nil
         clearSession()
@@ -217,36 +323,50 @@ final class BedJetClient: NSObject, ObservableObject {
         connection = "Simulation · no hardware"
         ready = true
         simulate(mode: .heat, target: 52, fan: 35, seconds: 7200)
+        memoryNames = ["Sleep", "Warm up", "Cool down"]
+        biorhythmNames = ["Night", nil, nil]
+        firmwareVersion = "Demo"
     }
 
-    private func simulate(mode: Mode, target: Int, fan: Int, seconds: Int) {
+    private func simulate(mode: Mode, target: Int, fan: Int, seconds: Int,
+                          led: Bool? = nil, muted: Bool? = nil) {
         let maximum = mode == .turbo ? 10 : mode == .heat ? 240 : 600
         let seconds = mode == .off ? 0 : min(seconds, maximum * 60)
-        let packet: [UInt8] = [
+        var packet: [UInt8] = [
             0, 0x56, 32, 1, UInt8(seconds / 3600), UInt8(seconds / 60 % 60),
             UInt8(seconds % 60), 51, UInt8(target), UInt8(mode.rawValue),
             UInt8(fan / 5 - 1), UInt8(maximum / 60), UInt8(maximum % 60),
             38, 86, 0, 0, 44, 0, 0
         ] + Array(repeating: 0, count: 12)
+        packet[27] = ((led ?? reading?.ledEnabled ?? true) ? 0x10 : 0) |
+            ((muted ?? reading?.beepsMuted ?? false) ? 1 : 0)
         _ = session.receive(bytes: Data(packet).kotlinBytes)
         publishStatus()
     }
 
     private func publishStatus() {
         guard let status = session.status else { return }
-        reading = Reading(status: status)
+        let next = Reading(status: status)
+        if let previous = reading, previous.mode != next.mode {
+            cancelTargetQueue()
+            if next.mode == .off {
+                selectedMemory = nil
+                selectedBiorhythm = nil
+            }
+        }
+        reading = next
         lastStatus = Date()
         revision += 1
     }
 
-    private func write(_ packet: KotlinByteArray?) async throws {
+    private func write(_ packet: KotlinByteArray?, requireResponse: Bool = false) async throws {
         guard let packet else { throw ControlError.invalid }
         guard ready else { throw ControlError.unavailable }
         if demo { return }
         guard let peripheral, let command else { throw ControlError.unavailable }
         let data = Data(kotlinBytes: packet)
         let deadline = Date().addingTimeInterval(3)
-        if command.properties.contains(.writeWithoutResponse) {
+        if command.properties.contains(.writeWithoutResponse), !requireResponse {
             while !peripheral.canSendWriteWithoutResponse {
                 guard ready, self.peripheral === peripheral, Date() < deadline else {
                     throw ControlError.unavailable
@@ -305,7 +425,98 @@ final class BedJetClient: NSObject, ObservableObject {
         throw ControlError.unconfirmed
     }
 
+    func adjacentTarget(direction: Int, celsius: Bool, truncate: Bool) -> Int? {
+        guard temperatureControlsEnabled, let r = reading else { return nil }
+        return Temperature.shared.adjacentStep(
+            step: Int32(pendingTarget ?? r.target), direction: Int32(direction),
+            minimum: Int32(r.minTarget), maximum: Int32(r.maxTarget),
+            celsius: celsius, truncate: truncate
+        ).map { Int($0.intValue) }
+    }
+
+    func adjustTarget(direction: Int, celsius: Bool, truncate: Bool) {
+        guard let step = adjacentTarget(direction: direction, celsius: celsius, truncate: truncate),
+              let mode = reading?.mode else { return }
+        if !demo, (try? requireRecentStatus()) == nil {
+            errorMessage = ControlError.unavailable.localizedDescription
+            return
+        }
+        selectedMemory = nil
+        selectedBiorhythm = nil
+        temperatureQueue.request(step: Int32(step))
+        pendingTarget = step
+        guard targetTask == nil else { return }
+        let generation = connectionGeneration
+        targetTask = Task { [weak self] in
+            await self?.drainTargets(mode: mode, generation: generation)
+        }
+    }
+
+    private func cancelTargetQueue() {
+        temperatureQueue.cancel()
+        pendingTarget = nil
+    }
+
+    private func finishTargetQueue() async {
+        cancellingTargets = true
+        defer { cancellingTargets = false }
+        cancelTargetQueue()
+        if let task = targetTask { await task.value }
+    }
+
+    private func drainTargets(mode: Mode, generation: Int) async {
+        guard !sending else {
+            cancelTargetQueue()
+            targetTask = nil
+            return
+        }
+        sending = true
+        defer {
+            cancelTargetQueue()
+            targetTask = nil
+            sending = false
+        }
+        do {
+            while ready, connectionGeneration == generation, reading?.mode == mode,
+                  temperatureQueue.desiredStep != nil {
+                // Coalesce rapid taps into the newest absolute target.
+                try await Task.sleep(for: .milliseconds(120))
+                guard connectionGeneration == generation, reading?.mode == mode,
+                      temperatureQueue.desiredStep != nil else { return }
+                guard let step = temperatureQueue.takeAttempt().map({ Int($0.intValue) }) else {
+                    throw ControlError.unconfirmed
+                }
+                if !demo { try requireRecentStatus() }
+                let before = revision
+                try await write(session.targetCommand(step: Int32(step)))
+                if demo, let r = reading {
+                    simulate(mode: r.mode, target: step, fan: r.fan, seconds: r.seconds)
+                }
+                let until = Date().addingTimeInterval(1.5)
+                while ready, connectionGeneration == generation, reading?.mode == mode,
+                      temperatureQueue.desiredStep != nil, Date() < until {
+                    if revision > before, reading?.target == step {
+                        if temperatureQueue.confirm(step: Int32(step)) { pendingTarget = nil }
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                // On timeout only the latest requested target is retried,
+                // and the shared queue limits attempts for that target.
+            }
+        } catch is CancellationError {
+            // Disconnect or device switch; never replay pending heat commands.
+        } catch {
+            if connectionGeneration == generation, temperatureQueue.desiredStep != nil {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func setMode(_ mode: Mode) async throws {
+        await finishTargetQueue()
+        selectedMemory = nil
+        selectedBiorhythm = nil
         try await perform(wire.modeCommand(modeCode: mode.rawValue), matches: { $0.mode == mode }) {
             simulate(mode: mode, target: reading?.target ?? 52, fan: reading?.fan ?? 35,
                      seconds: 7200)
@@ -319,7 +530,10 @@ final class BedJetClient: NSObject, ObservableObject {
     }
 
     func setTarget(_ step: Int) async throws {
+        await finishTargetQueue()
         if !demo { try requireRecentStatus() }
+        selectedMemory = nil
+        selectedBiorhythm = nil
         try await perform(session.targetCommand(step: Int32(clamping: step)), matches: { $0.target == step }) {
             if let r = reading { simulate(mode: r.mode, target: step, fan: r.fan, seconds: r.seconds) }
         }
@@ -336,6 +550,8 @@ final class BedJetClient: NSObject, ObservableObject {
 
     func setFan(_ percent: Int) async throws {
         if !demo { try requireRecentStatus() }
+        selectedMemory = nil
+        selectedBiorhythm = nil
         try await perform(session.fanCommand(percent: Int32(clamping: percent)), matches: { $0.fan == percent }) {
             if let r = reading { simulate(mode: r.mode, target: r.target, fan: percent, seconds: r.seconds) }
         }
@@ -343,6 +559,8 @@ final class BedJetClient: NSObject, ObservableObject {
 
     func setTimer(_ minutes: Int) async throws {
         if !demo { try requireRecentStatus() }
+        selectedMemory = nil
+        selectedBiorhythm = nil
         try await perform(session.timerCommand(minutes: Int32(clamping: minutes)), matches: {
             abs($0.seconds - minutes * 60) <= 10
         }) {
@@ -351,15 +569,142 @@ final class BedJetClient: NSObject, ObservableObject {
     }
 
     func recall(_ slot: Int) async throws {
-        guard !demo else { throw ControlError.invalid }
         guard let packet = wire.memoryCommand(slot: Int32(clamping: slot)) else { throw ControlError.invalid }
+        try await activatePreset(slot: slot, packet: packet, biorhythm: false)
+    }
+
+    func startBiorhythm(_ slot: Int) async throws {
+        guard let packet = wire.biorhythmCommand(slot: Int32(clamping: slot)) else { throw ControlError.invalid }
+        try await activatePreset(slot: slot, packet: packet, biorhythm: true)
+    }
+
+    private func activatePreset(slot: Int, packet: KotlinByteArray, biorhythm: Bool) async throws {
+        await finishTargetQueue()
         guard !sending else { throw ControlError.busy }
         sending = true
         defer { sending = false }
-        // Memory contents are unknown, so a BLE write cannot prove the program started.
-        let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
-        try await write(session.clockCommand(hour: Int32(now.hour ?? 0), minute: Int32(now.minute ?? 0)))
+        try await sendClock()
         try await write(packet)
+        if demo { simulate(mode: .heat, target: 50 + slot, fan: 25 + 5 * slot, seconds: 3600) }
+        selectedMemory = biorhythm ? nil : slot
+        selectedBiorhythm = biorhythm ? slot : nil
+    }
+
+    private func sendClock() async throws {
+        let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        try await write(session.clockCommand(hour: Int32(now.hour ?? 0), minute: Int32(now.minute ?? 0)),
+                        requireResponse: command?.properties.contains(.write) == true)
+        lastClockSync = Date()
+        clockSyncMessage = "Clock update sent"
+    }
+
+    func syncClock() async throws {
+        guard !sending else { throw ControlError.busy }
+        sending = true
+        defer { sending = false }
+        do { try await sendClock() }
+        catch {
+            clockSyncMessage = "Clock update failed"
+            throw error
+        }
+    }
+
+    func setLed(_ enabled: Bool) async throws {
+        try await perform(wire.ledCommand(enabled: enabled), matches: { $0.ledEnabled == enabled }) {
+            if let r = reading {
+                simulate(mode: r.mode, target: r.target, fan: r.fan, seconds: r.seconds, led: enabled)
+            }
+        }
+    }
+
+    func setMuted(_ muted: Bool) async throws {
+        try await perform(wire.muteCommand(muted: muted), matches: { $0.beepsMuted == muted }) {
+            if let r = reading {
+                simulate(mode: r.mode, target: r.target, fan: r.fan, seconds: r.seconds, muted: muted)
+            }
+        }
+    }
+
+    private func scheduleSetup(includeMetadata: Bool) {
+        guard setupTask == nil, ready, !demo else { return }
+        let generation = connectionGeneration
+        setupTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.setupTask = nil }
+            let until = Date().addingTimeInterval(5)
+            while (self.sending || self.targetTask != nil), !Task.isCancelled, Date() < until {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, self.ready, self.connectionGeneration == generation,
+                  !self.sending, self.targetTask == nil else { return }
+            if UserDefaults.standard.object(forKey: "autoClockSync") as? Bool ?? true {
+                try? await self.syncClock()
+            }
+            if includeMetadata, !Task.isCancelled, self.connectionGeneration == generation,
+               let id = self.activeDeviceID, !self.metadataFailedIDs.contains(id) {
+                do { try await self.refreshMetadata() }
+                catch { self.metadataFailedIDs.insert(id) }
+            }
+        }
+    }
+
+    func refreshMetadata() async throws {
+        if demo {
+            firmwareVersion = "Demo"
+            memoryNames = ["Sleep", "Warm up", "Cool down"]
+            biorhythmNames = ["Night", nil, nil]
+            return
+        }
+        guard ready, command?.properties.contains(.write) == true,
+              let biodataCharacteristic, biodataCharacteristic.properties.contains(.read) else {
+            throw ControlError.unavailable
+        }
+        let generation = connectionGeneration
+        // Release the command lane between metadata requests so controls can
+        // take precedence; each request is bounded and never changes settings.
+        for type: Int32 in [0x20, 1, 4] {
+            guard !sending, targetTask == nil, ready, connectionGeneration == generation else { return }
+            sending = true
+            do {
+                let slots = try await readMetadata(type: type, characteristic: biodataCharacteristic)
+                if let slots {
+                    switch type {
+                    case 0x20: firmwareVersion = slots.first ?? nil
+                    case 1: memoryNames = slots
+                    case 4: biorhythmNames = slots
+                    default: break
+                    }
+                }
+            } catch {
+                sending = false
+                throw error
+            }
+            sending = false
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func readMetadata(type: Int32, characteristic: CBCharacteristic) async throws -> [String?]? {
+        guard let peripheral else { throw ControlError.unavailable }
+        for tag: Int32 in [0, 1] {
+            try await write(wire.metadataCommand(type: type, tag: tag), requireResponse: true)
+            metadataResponse = nil
+            awaitingMetadata = true
+            defer { awaitingMetadata = false; metadataResponse = nil }
+            peripheral.readValue(for: characteristic)
+            let until = Date().addingTimeInterval(1.2)
+            while ready, self.peripheral === peripheral, Date() < until {
+                if let data = metadataResponse {
+                    let slots = (1...3).map { slot in
+                        wire.metadataSlot(bytes: data.kotlinBytes, type: type, tag: tag, slot: Int32(slot))
+                    }
+                    if slots.contains(where: { $0 != nil }) { return slots }
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        return nil
     }
 
     func connectForShortcut() async throws {
@@ -371,6 +716,10 @@ final class BedJetClient: NSObject, ObservableObject {
             try await Task.sleep(for: .milliseconds(100))
         }
         guard ready else { throw ControlError.unavailable }
+        let setupDeadline = Date().addingTimeInterval(8)
+        while setupTask != nil, Date() < setupDeadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     func recentReading() async throws -> Reading {
@@ -388,10 +737,11 @@ final class BedJetClient: NSObject, ObservableObject {
 // The central manager was created with queue:nil, so Bluetooth callbacks run on the main queue.
 extension BedJetClient: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        guard !demo else { return }
+        guard !demo || manualDiscovery else { return }
         switch central.state {
         case .poweredOn:
-            if peripheral == nil { discoverSavedOrScan() }
+            if manualDiscovery { startDiscovery() }
+            else if peripheral == nil { discoverSavedOrScan() }
         case .unknown, .resetting:
             connection = "Starting Bluetooth…"
         default:
@@ -410,7 +760,7 @@ extension BedJetClient: @preconcurrency CBCentralManagerDelegate {
         if !devices.contains(where: { $0.id == peripheral.identifier }) {
             devices.append(NearbyDevice(id: peripheral.identifier, name: name.isEmpty ? "BedJet" : name))
         }
-        if peripheral.identifier == savedID { connect(peripheral) }
+        if peripheral.identifier == savedID, self.peripheral == nil, !manualDiscovery, !demo { connect(peripheral) }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -462,6 +812,7 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
         guard self.peripheral === peripheral else { return }
         command = service.characteristics?.first { $0.uuid == CBUUID(string: wire.commandUuid) }
         statusCharacteristic = service.characteristics?.first { $0.uuid == CBUUID(string: wire.statusUuid) }
+        biodataCharacteristic = service.characteristics?.first { $0.uuid == CBUUID(string: wire.biodataFullUuid) }
         let details = (service.characteristics ?? []).map {
             "\($0.uuid.uuidString): \($0.properties.diagnosticDescription)"
         }
@@ -504,9 +855,14 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
         }
         connectTimeout?.cancel()
         UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: preferenceKey)
+        if !rememberedDevices.contains(where: { $0.id == peripheral.identifier }) {
+            rememberedDevices.append(SavedDevice(id: peripheral.identifier, name: deviceName))
+            storeDevices()
+        }
         ready = true
         connection = "Connected"
         if characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
+        scheduleSetup(includeMetadata: true)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -519,7 +875,12 @@ extension BedJetClient: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard self.peripheral === peripheral, characteristic === statusCharacteristic else { return }
+        guard self.peripheral === peripheral else { return }
+        if characteristic === biodataCharacteristic {
+            if awaitingMetadata, error == nil { metadataResponse = characteristic.value }
+            return
+        }
+        guard characteristic === statusCharacteristic else { return }
         guard error == nil, let data = characteristic.value else {
             continuationDeadline = nil
             return

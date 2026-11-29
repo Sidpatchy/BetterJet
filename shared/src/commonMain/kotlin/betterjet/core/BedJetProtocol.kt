@@ -13,6 +13,53 @@ object Temperature {
     // Provisional remote display mapping. Verify on real hardware.
     fun displayFahrenheit(step: Int, truncate: Boolean): Int =
         (320 + 9 * step + if (truncate) 0 else 5) / 10
+
+    /** Move to the next *visible* temperature, not simply the next wire step. */
+    fun adjacentStep(step: Int, direction: Int, minimum: Int, maximum: Int,
+                     celsius: Boolean, truncate: Boolean): Int? {
+        val min = maxOf(38, minimum)
+        val max = minOf(86, maximum)
+        if (min > max || direction !in listOf(-1, 1)) return null
+        if (step < min) return if (direction > 0) min else null
+        if (step > max) return if (direction < 0) max else null
+        var next = step + direction
+        while (next in min..max) {
+            if (celsius || displayFahrenheit(next, truncate) != displayFahrenheit(step, truncate)) return next
+            next += direction
+        }
+        return null
+    }
+}
+
+/** Latest-wins absolute setpoint queue. The transport owns timing and confirmation. */
+class TemperatureQueue {
+    var desiredStep: Int? = null
+        private set
+    private var attempts = 0
+
+    fun request(step: Int) {
+        if (desiredStep == step) return
+        desiredStep = step
+        attempts = 0
+    }
+
+    fun takeAttempt(): Int? {
+        val step = desiredStep ?: return null
+        if (attempts >= 3) return null
+        attempts++
+        return step
+    }
+
+    fun confirm(step: Int): Boolean {
+        if (desiredStep != step) return false
+        cancel()
+        return true
+    }
+
+    fun cancel() {
+        desiredStep = null
+        attempts = 0
+    }
 }
 
 data class BedJetStatus(
@@ -27,12 +74,17 @@ data class BedJetStatus(
     val maxTargetStep: Int,
     val dualZone: Boolean?,
     val notificationCode: Int?,
+    val ledEnabled: Boolean?,
+    val beepsMuted: Boolean?,
+    val bioSequenceStep: Int?,
 )
 
 object BedJetProtocol {
     val serviceUuid = "00001000-bed0-0080-aa55-4265644a6574"
     val statusUuid = "00002000-bed0-0080-aa55-4265644a6574"
     val commandUuid = "00002004-bed0-0080-aa55-4265644a6574"
+    val nameUuid = "00002001-bed0-0080-aa55-4265644a6574"
+    val biodataFullUuid = "00002006-bed0-0080-aa55-4265644a6574"
 
     private fun ByteArray.u(index: Int): Int = this[index].toInt() and 255
 
@@ -54,6 +106,9 @@ object BedJetProtocol {
             bytes.u(11) * 60 + bytes.u(12), min, max,
             if (bytes.size > 22) bytes.u(22) and 2 != 0 else null,
             if (bytes.size > 29) bytes.u(29) else null,
+            if (bytes.size > 27) bytes.u(27) and 0x10 != 0 else null,
+            if (bytes.size > 27) bytes.u(27) and 1 != 0 else null,
+            if (bytes.size > 28) bytes.u(28) else null,
         )
     }
 
@@ -79,6 +134,32 @@ object BedJetProtocol {
 
     fun memoryCommand(slot: Int): ByteArray? =
         if (slot in 1..3) byteArrayOf(1, (0x1f + slot).toByte()) else null
+
+    fun biorhythmCommand(slot: Int): ByteArray? =
+        if (slot in 1..3) byteArrayOf(1, (0x7f + slot).toByte()) else null
+
+    fun ledCommand(enabled: Boolean): ByteArray =
+        byteArrayOf(1, if (enabled) 0x46 else 0x47)
+
+    fun muteCommand(muted: Boolean): ByteArray =
+        byteArrayOf(1, if (muted) 0x48 else 0x49)
+
+    /** Only documented, read-only biodata requests are supported. */
+    fun metadataCommand(type: Int, tag: Int): ByteArray? =
+        if (type in listOf(1, 4, 0x20) && tag in 0..1)
+            byteArrayOf(0x41, type.toByte(), tag.toByte()) else null
+
+    fun metadataSlot(bytes: ByteArray, type: Int, tag: Int, slot: Int): String? {
+        if (metadataCommand(type, tag) == null || slot !in 1..3 ||
+            bytes.size < 2 || bytes.u(0) != type || bytes.u(1) != tag) return null
+        val start = 2 + (slot - 1) * 16
+        if (start >= bytes.size) return null
+        if (bytes.u(start) == 0) return "Default"
+        if (bytes.u(start) == 1) return null
+        val end = minOf(start + 16, bytes.size)
+        return bytes.copyOfRange(start, end).takeWhile { it != 0.toByte() }
+            .toByteArray().decodeToString().trim().takeIf { it.isNotEmpty() }
+    }
 }
 
 /** One instance per device, confined to the owning BLE event loop. */
@@ -97,7 +178,16 @@ class BedJetSession {
     fun receive(bytes: ByteArray): Boolean {
         val decoded = BedJetProtocol.decodeStatus(bytes) ?: return false
         partial = if (BedJetProtocol.needsContinuation(bytes)) bytes.copyOf() else null
-        mutableStatus.value = decoded
+        val previous = mutableStatus.value
+        // Notifications often omit the extended settings flags. Keep the
+        // last known flags until the next continuation replaces them.
+        mutableStatus.value = decoded.copy(
+            dualZone = decoded.dualZone ?: previous?.dualZone,
+            notificationCode = decoded.notificationCode ?: previous?.notificationCode,
+            ledEnabled = decoded.ledEnabled ?: previous?.ledEnabled,
+            beepsMuted = decoded.beepsMuted ?: previous?.beepsMuted,
+            bioSequenceStep = decoded.bioSequenceStep ?: previous?.bioSequenceStep,
+        )
         return partial != null
     }
 
@@ -105,7 +195,10 @@ class BedJetSession {
         val prefix = partial ?: return false
         partial = null
         val expected = prefix[2].toInt() and 255
-        if (prefix.size + bytes.size != expected) return false
+        // BedJet 3's documented 20-byte notification + 11-byte read
+        // can omit the final reserved byte of the 32-byte structure.
+        val standardShortRead = prefix.size == 20 && bytes.size == 11 && expected == 32
+        if (prefix.size + bytes.size != expected && !standardShortRead) return false
         val decoded = BedJetProtocol.decodeStatus(prefix + bytes) ?: return false
         mutableStatus.value = decoded
         return true

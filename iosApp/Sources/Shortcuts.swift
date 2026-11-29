@@ -126,7 +126,9 @@ struct GetBedJetStatus: AppIntent {
         let r = try await client.recentReading()
         let truncate = UserDefaults.standard.object(forKey: "truncateFahrenheit") as? Bool ?? true
         let f = Temperature.shared.displayFahrenheit(step: Int32(r.target), truncate: truncate)
-        let text = "\(r.mode.title), target \(f)°F, fan \(r.fan)%, \(r.seconds / 60) minutes remaining."
+        let text = r.mode == .off
+            ? "BedJet is off. Room \(Temperature.shared.displayFahrenheit(step: Int32(r.ambient), truncate: truncate))°F."
+            : "\(r.mode.title), target \(f)°F, fan \(r.fan)%, \(r.seconds / 60) minutes remaining."
         return .result(value: text, dialog: "\(text)")
     }
 }
@@ -154,6 +156,56 @@ struct ConfigureBedJet: AppIntent {
         try await client.setFan(percent)
         try await client.setTimer(minutes)
         return .result(dialog: "BedJet settings confirmed.")
+    }
+}
+
+struct SyncBedJetClock: AppIntent {
+    static var title: LocalizedStringResource = "Sync BedJet Clock"
+    static var openAppWhenRun = false
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let client = BedJetClient.shared
+        try await client.connectForShortcut()
+        try await client.syncClock()
+        return .result(dialog: "BedJet clock update sent.")
+    }
+}
+
+struct StartBedJetBiorhythm: AppIntent {
+    static var title: LocalizedStringResource = "Start BedJet Biorhythm"
+    static var openAppWhenRun = false
+    @Parameter(title: "Program (1–3)") var slot: Int
+    static var parameterSummary: some ParameterSummary {
+        Summary("Start BedJet Biorhythm \(\.$slot)")
+    }
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let client = BedJetClient.shared
+        try await client.connectForShortcut()
+        try await client.startBiorhythm(slot)
+        return .result(dialog: "Biorhythm command sent.")
+    }
+}
+
+struct SetBedJetLED: AppIntent {
+    static var title: LocalizedStringResource = "Set BedJet LEDs"
+    static var openAppWhenRun = false
+    @Parameter(title: "Enabled") var enabled: Bool
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let client = BedJetClient.shared
+        try await client.connectForShortcut()
+        try await client.setLed(enabled)
+        return .result(dialog: "BedJet LED setting confirmed.")
+    }
+}
+
+struct SetBedJetMute: AppIntent {
+    static var title: LocalizedStringResource = "Mute BedJet Beeps"
+    static var openAppWhenRun = false
+    @Parameter(title: "Muted") var muted: Bool
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let client = BedJetClient.shared
+        try await client.connectForShortcut()
+        try await client.setMuted(muted)
+        return .result(dialog: "BedJet beep setting confirmed.")
     }
 }
 
