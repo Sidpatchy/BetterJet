@@ -1,5 +1,8 @@
 # Signed builds and TestFlight
 
+For a more detailed, Linux-friendly walkthrough, open [the step-by-step HTML
+setup guide](testflight.html) in your browser.
+
 The `TestFlight (manual)` workflow is opt-in and must be configured before
 running. It archives the app, exports an IPA and uploads it to App Store
 Connect; it does not release the app publicly.

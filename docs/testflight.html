@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>BetterJet · Internal TestFlight setup</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c1118;
+      --surface: #151e29;
+      --surface-alt: #101822;
+      --line: #2c3b4a;
+      --text: #edf5fc;
+      --muted: #a8b8c8;
+      --accent: #7de1df;
+      --warning: #f6c485;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at 80% 0%, #1a3944 0, transparent 38rem), var(--bg);
+      color: var(--text);
+      font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 1000px; margin: auto; padding: 36px 24px 70px; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:hover { text-decoration-thickness: 2px; }
+    header { padding: 36px 0 26px; }
+    .eyebrow { font-size: .76rem; letter-spacing: .18em; text-transform: uppercase; font-weight: 750; color: var(--accent); }
+    h1 { font-size: clamp(2.1rem, 6vw, 4rem); line-height: 1.05; letter-spacing: -.045em; margin: 12px 0 20px; }
+    h2 { font-size: clamp(1.3rem, 3vw, 1.65rem); line-height: 1.25; margin: 0 0 14px; letter-spacing: -.02em; }
+    h3 { font-size: 1.02rem; margin: 22px 0 8px; }
+    p { margin: 10px 0; }
+    .intro { max-width: 680px; color: var(--muted); font-size: 1.12rem; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0; }
+    .badge { padding: 4px 12px; border: 1px solid var(--line); border-radius: 99px; font-size: .8rem; font-weight: 650; }
+    .badge.primary { background: #143a3c; color: var(--accent); border-color: #286063; }
+    nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; margin: 12px 0 28px; }
+    nav a { display: block; padding: 10px 14px; border: 1px solid var(--line); background: var(--surface-alt); border-radius: 10px; text-decoration: none; color: var(--text); font-size: .88rem; }
+    nav a:hover { border-color: var(--accent); }
+    section { position: relative; padding: 28px; margin: 18px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 19px; scroll-margin-top: 16px; }
+    .step { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+    .step h2 { margin: 0; }
+    .num { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; font-weight: 800; background: #15383b; color: var(--accent); }
+    ul, ol { padding-left: 24px; }
+    li { margin: 7px 0; }
+    strong { color: var(--text); }
+    code { font: .86em/1.6 "SFMono-Regular", Consolas, "Liberation Mono", monospace; color: var(--accent); overflow-wrap: anywhere; }
+    pre {
+      padding: 16px; border-radius: 11px; border: 1px solid var(--line);
+      background: var(--surface-alt); overflow-x: auto; margin: 12px 0;
+    }
+    pre code { display: block; font-size: .88rem; white-space: pre; overflow-wrap: normal; color: var(--text); }
+    .note { padding: 14px 16px; background: var(--surface-alt); border-left: 3px solid var(--accent); border-radius: 6px 10px 10px 6px; margin: 16px 0; }
+    .warning { border-left-color: var(--warning); }
+    .warning strong { color: var(--warning); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { vertical-align: top; padding: 11px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; }
+    td:first-child { min-width: 190px; }
+    .check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+    .check input { width: 19px; height: 19px; margin-top: 4px; flex: none; accent-color: var(--accent); }
+    .check:has(input:checked) { color: var(--muted); text-decoration: line-through; }
+    footer { margin: 28px 0 0; color: var(--muted); font-size: .9rem; }
+    @media (max-width: 560px) { main { padding: 16px 14px 40px; } section { padding: 19px; } th, td { padding: 9px 6px; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media print {
+      :root { color-scheme: light; --bg: #fff; --surface: #fff; --surface-alt: #f4f5f7; --line: #d4d9df; --text: #17202b; --muted: #555; --accent: #087b7d; --warning: #945115; }
+      body { background: white; font-size: 11pt; }
+      main { padding: 0; }
+      section { break-inside: avoid; padding: 16px; }
+      h1 { font-size: 29pt; }
+      .badge.primary, .num { background: #e6f4f4; }
+      pre code { white-space: pre-wrap; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">BetterJet / developer setup</div>
+    <h1>From GitHub to<br>your iPhone.</h1>
+    <p class="intro">Set up an internal TestFlight build of the unofficial BedJet 3 controller using Linux, your paid Apple Developer account, and GitHub Actions. No Mac, SideStore, or public App Store release required.</p>
+    <div class="badges">
+      <span class="badge primary">One-time setup</span>
+      <span class="badge">Linux friendly</span>
+      <span class="badge">Internal testing only</span>
+      <span class="badge">iOS 17+</span>
+    </div>
+  </header>
+
+  <nav aria-label="Instructions">
+    <a href="#before">00 · Before starting</a>
+    <a href="#identifier">01 · Register the app</a>
+    <a href="#certificate">02 · Distribution certificate</a>
+    <a href="#profile">03 · Provisioning profile</a>
+    <a href="#api-key">04 · Upload API key</a>
+    <a href="#github">05 · GitHub secrets</a>
+    <a href="#build">06 · Build and upload</a>
+    <a href="#install">07 · Install on your iPhone</a>
+    <a href="#troubleshooting">08 · Troubleshooting</a>
+  </nav>
+
+  <section id="before">
+    <div class="step"><span class="num">00</span><h2>Before starting</h2></div>
+    <label class="check"><input type="checkbox">Active paid Apple Developer Program membership.</label>
+    <label class="check"><input type="checkbox">Access to the BetterJet repository and its GitHub Actions settings.</label>
+    <label class="check"><input type="checkbox">OpenSSL and GNU coreutils available on your Linux machine.</label>
+    <label class="check"><input type="checkbox">TestFlight installed on your iPhone from the App Store.</label>
+    <div class="note warning"><strong>Keep signing material private.</strong> Never commit a private key, certificate bundle, API key or provisioning profile. Enter signing secrets directly into GitHub's secret fields, not in a chat, issue, or repository file.</div>
+  </section>
+
+  <section id="identifier">
+    <div class="step"><span class="num">01</span><h2>Register your app</h2></div>
+    <h3>Apple Developer portal</h3>
+    <ol>
+      <li>Open <a href="https://developer.apple.com/account/resources/identifiers/list">Certificates, Identifiers &amp; Profiles → Identifiers</a>.</li>
+      <li>Click <strong>+</strong>, select <strong>App IDs</strong>, then <strong>App</strong>.</li>
+      <li>Enter a description such as <code>BetterJet Internal</code>.</li>
+      <li>Select <strong>Explicit</strong> and enter a unique reverse-domain bundle identifier you control, for example <code>org.betterjet.app</code> if available.</li>
+      <li>Register the identifier. No additional capabilities are required for basic Bluetooth control.</li>
+    </ol>
+    <p>Find your <strong>Team ID</strong> on the <a href="https://developer.apple.com/account">Apple Developer account</a> membership details page.</p>
+    <h3>App Store Connect</h3>
+    <ol>
+      <li>Open <a href="https://appstoreconnect.apple.com/apps">App Store Connect → Apps</a>.</li>
+      <li>Click <strong>+</strong> → <strong>New App</strong>.</li>
+      <li>Select <strong>iOS</strong>, enter an available app name and your primary language.</li>
+      <li>Choose the bundle ID registered above. Enter an arbitrary unique SKU, such as <code>betterjet-ios-001</code>.</li>
+      <li>Create the app record.</li>
+    </ol>
+    <div class="note">The bundle identifier is the stable identity of your app. You can use a different available display name before release. Creating an app record does not publish it.</div>
+  </section>
+
+  <section id="certificate">
+    <div class="step"><span class="num">02</span><h2>Create an Apple Distribution certificate</h2></div>
+    <p>You can generate the certificate signing request (CSR) on Linux. Open a terminal and create a private directory outside the repository:</p>
+    <pre><code>umask 077
+mkdir -p "$HOME/.betterjet-signing"
+chmod 700 "$HOME/.betterjet-signing"
+cd "$HOME/.betterjet-signing"
+
+openssl genpkey -algorithm RSA \
+  -pkeyopt rsa_keygen_bits:2048 \
+  -out distribution.key
+
+openssl req -new -key distribution.key \
+  -out distribution.csr \
+  -subj "/CN=BetterJet Distribution"</code></pre>
+    <ol>
+      <li>Go to <a href="https://developer.apple.com/account/resources/certificates/list">Apple Developer → Certificates</a>.</li>
+      <li>Click <strong>+</strong> and select <strong>Apple Distribution</strong>.</li>
+      <li>Upload <code>distribution.csr</code> from the directory above. Do not upload the private <code>.key</code> file.</li>
+      <li>Download the resulting Apple certificate and save it as <code>distribution.cer</code> in the same directory.</li>
+    </ol>
+    <h3>Package the certificate and private key</h3>
+    <pre><code>cd "$HOME/.betterjet-signing"
+
+openssl x509 -inform DER \
+  -in distribution.cer -out distribution.pem
+
+openssl pkcs12 -export \
+  -inkey distribution.key \
+  -in distribution.pem \
+  -name "Apple Distribution" \
+  -out distribution.p12</code></pre>
+    <p>Choose a strong export password when OpenSSL prompts for one. You will enter this password into a GitHub secret later.</p>
+    <div class="note warning"><strong>Back up securely.</strong> The original private key and password-protected <code>distribution.p12</code> are sensitive signing credentials. Apple cannot give you back the private key.</div>
+  </section>
+
+  <section id="profile">
+    <div class="step"><span class="num">03</span><h2>Create the provisioning profile</h2></div>
+    <ol>
+      <li>Open <a href="https://developer.apple.com/account/resources/profiles/list">Apple Developer → Profiles</a> and click <strong>+</strong>.</li>
+      <li>Under Distribution, select <strong>App Store Connect</strong> (or the equivalent App Store distribution profile type).</li>
+      <li>Choose the exact App ID you created in step 01.</li>
+      <li>Choose the Apple Distribution certificate you created in step 02.</li>
+      <li>Name it something recognizable, like <code>BetterJet App Store</code>, then generate and download it.</li>
+      <li>Save the downloaded file as <code>distribution.mobileprovision</code> in <code>~/.betterjet-signing</code>.</li>
+    </ol>
+    <div class="note">TestFlight uses App Store distribution signing, not Ad Hoc or Development signing. You do not need to register your iPhone's UDID.</div>
+  </section>
+
+  <section id="api-key">
+    <div class="step"><span class="num">04</span><h2>Create an App Store Connect upload key</h2></div>
+    <ol>
+      <li>Open <a href="https://appstoreconnect.apple.com/access/integrations/api">App Store Connect → Users and Access → Integrations → App Store Connect API</a>.</li>
+      <li>Under <strong>Team Keys</strong>, request API access if necessary, then create a new key.</li>
+      <li>Use a recognizable name such as <code>BetterJet GitHub Upload</code> and a role that permits build uploads, such as Developer.</li>
+      <li>Record the <strong>Key ID</strong> and <strong>Issuer ID</strong>.</li>
+      <li>Download the private <code>AuthKey_…​.p8</code> file and store it in your private signing directory.</li>
+    </ol>
+    <div class="note warning"><strong>Download the key now.</strong> Apple generally lets you download the private API key only once. It is not your distribution certificate or Apple ID password.</div>
+  </section>
+
+  <section id="github">
+    <div class="step"><span class="num">05</span><h2>Configure GitHub Actions</h2></div>
+    <p>In your repository, go to <strong>Settings → Environments</strong>, create an environment named exactly <code>testflight</code>, then open it. You can optionally require manual approval before the workflow can access its signing credentials.</p>
+    <h3>Environment variables</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Value</th></tr></thead>
+      <tbody>
+        <tr><td><code>APPLE_TEAM_ID</code></td><td>Your Apple Developer Team ID.</td></tr>
+        <tr><td><code>APP_BUNDLE_ID</code></td><td>The explicit bundle identifier from step 01.</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Prepare the files for GitHub secrets</h3>
+    <pre><code>cd "$HOME/.betterjet-signing"
+umask 077
+base64 -w 0 distribution.p12 &gt; distribution.p12.base64
+base64 -w 0 distribution.mobileprovision \
+  &gt; distribution.mobileprovision.base64</code></pre>
+    <p>Open each encoded file locally and copy its full contents into the appropriate GitHub secret. Do not include the filename or surrounding quotes.</p>
+    <h3>Environment secrets</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Secret name</th><th>What to paste</th></tr></thead>
+      <tbody>
+        <tr><td><code>IOS_DISTRIBUTION_P12_BASE64</code></td><td>Contents of <code>distribution.p12.base64</code></td></tr>
+        <tr><td><code>IOS_DISTRIBUTION_P12_PASSWORD</code></td><td>The export password chosen in step 02.</td></tr>
+        <tr><td><code>IOS_PROVISIONING_PROFILE_BASE64</code></td><td>Contents of <code>distribution.mobileprovision.base64</code></td></tr>
+        <tr><td><code>ASC_KEY_ID</code></td><td>The API Key ID from step 04.</td></tr>
+        <tr><td><code>ASC_ISSUER_ID</code></td><td>The team API Issuer ID from step 04.</td></tr>
+        <tr><td><code>ASC_PRIVATE_KEY</code></td><td>The complete raw <code>.p8</code> file, including the BEGIN and END lines and line breaks. Do not base64-encode this one.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">The workflow creates a temporary keychain on the GitHub-hosted Mac, builds and signs the app, exports an IPA, and authenticates with App Store Connect using the API key. Your Apple ID password is not required.</div>
+  </section>
+
+  <section id="build">
+    <div class="step"><span class="num">06</span><h2>Build and upload</h2></div>
+    <ol>
+      <li>Make sure your latest changes are pushed to the repository's default branch.</li>
+      <li>Open <strong>Actions</strong> in GitHub. Confirm the regular <strong>Build and test</strong> workflow succeeds.</li>
+      <li>Select <strong>TestFlight (manual)</strong>, click <strong>Run workflow</strong>, choose the desired branch, and confirm.</li>
+      <li>Approve the environment deployment if you configured required reviewers.</li>
+      <li>Wait for the archive, export, and upload steps to finish.</li>
+      <li>Open your app's <strong>TestFlight</strong> tab in App Store Connect. Apple will process the uploaded build.</li>
+    </ol>
+    <div class="note">The workflow uses GitHub's workflow run number as the build number. Start a new workflow run for a new build instead of rerunning an already uploaded build.</div>
+  </section>
+
+  <section id="install">
+    <div class="step"><span class="num">07</span><h2>Install on your iPhone</h2></div>
+    <ol>
+      <li>Open the app record in App Store Connect and select the <strong>TestFlight</strong> tab.</li>
+      <li>Under <strong>Internal Testing</strong>, create a group, such as <code>Personal</code>.</li>
+      <li>Add yourself as a tester using your App Store Connect team account.</li>
+      <li>Add the processed build to the group. Complete any required export-compliance questions accurately.</li>
+      <li>On your iPhone, accept the TestFlight invitation or open the TestFlight app using the invited Apple account.</li>
+      <li>Install BetterJet and allow Bluetooth access when prompted.</li>
+    </ol>
+    <div class="note"><strong>Success!</strong> Internal TestFlight does not require an external beta review. Builds expire after 90 days; run the workflow again when you need a fresh build.</div>
+  </section>
+
+  <section id="troubleshooting">
+    <div class="step"><span class="num">08</span><h2>If something goes wrong</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Problem</th><th>Check</th></tr></thead>
+      <tbody>
+        <tr><td>No signing identity found</td><td>Make sure the <code>.p12</code> contains both the Apple Distribution certificate and matching private key. Check the export password.</td></tr>
+        <tr><td>Provisioning profile mismatch</td><td>Confirm the certificate, team ID, App ID, profile, and <code>APP_BUNDLE_ID</code> all match.</td></tr>
+        <tr><td>Upload authentication denied</td><td>Check the team API Key ID, Issuer ID, raw private key, and permissions to upload builds.</td></tr>
+        <tr><td>Duplicate build number</td><td>Start a new manual workflow run.</td></tr>
+        <tr><td>Build uploaded but unavailable</td><td>Wait for Apple's processing, check export compliance, and assign the build to the internal group.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <footer>
+    <p>BetterJet is a fully vibe-coded, personal-use hobby project. It is an unofficial app designed for compatibility with BedJet 3, not affiliated with BedJet. Test cautiously with your physical remote available.</p>
+    <p>See also: <a href="testflight.md">plain-text setup guide</a> · <a href="../.github/workflows/testflight.yml">GitHub Actions workflow</a> · <a href="hardware-testing.md">hardware testing checklist</a>.</p>
+  </footer>
+</main>
+</body>
+</html>
