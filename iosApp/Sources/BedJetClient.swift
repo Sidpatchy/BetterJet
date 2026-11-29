@@ -30,7 +30,8 @@ enum Mode: Int32, CaseIterable, Identifiable {
     }
     var tint: Color {
         switch self {
-        case .heat, .turbo, .extendedHeat: .orange
+        case .heat, .extendedHeat: .orange
+        case .turbo: .red
         case .cool, .dry: .cyan
         default: .secondary
         }
