@@ -8,6 +8,8 @@ struct Dashboard: View {
     @AppStorage("showCelsius") private var showCelsius = false
     @AppStorage("truncateFahrenheit") private var truncateFahrenheit = true
     @AppStorage("autoClockSync") private var autoClockSync = true
+    @AppStorage("casinoUnlocked") private var casinoUnlocked = false
+    @AppStorage("casinoMode") private var casinoMode = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settings = false
     @State private var devices = false
@@ -16,6 +18,17 @@ struct Dashboard: View {
     @State private var timerMinutes = 60
     @State private var fanDraft: Double?
     @State private var tapCount = 0
+    @State private var versionTapCount = 0
+    @State private var jackpotCount = 0
+    @State private var showJackpot = false
+
+    private var versionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
+    private var casinoActive: Bool { casinoUnlocked && casinoMode }
 
     private func temperature(_ step: Int) -> String {
         if showCelsius {
@@ -72,6 +85,23 @@ struct Dashboard: View {
             .sheet(isPresented: $timer) { timerSheet }
             .sheet(isPresented: $programs) { programsSheet }
             .sensoryFeedback(.selection, trigger: tapCount)
+            .sensoryFeedback(.success, trigger: jackpotCount) { _, _ in
+                casinoActive && !reduceMotion
+            }
+            .onChange(of: client.targetConfirmationCount) { _, _ in
+                if casinoActive { jackpotCount += 1 }
+            }
+            .onChange(of: casinoMode) { _, enabled in
+                if !enabled { showJackpot = false }
+            }
+            .task(id: jackpotCount) {
+                guard jackpotCount > 0, casinoActive else { return }
+                showJackpot = true
+                do {
+                    try await Task.sleep(for: .seconds(1.5))
+                    showJackpot = false
+                } catch { }
+            }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: client.ready)
         }
         .tint(.cyan)
@@ -144,6 +174,7 @@ struct Dashboard: View {
         let mode = r?.mode ?? .off
         let step = mode == .off || mode == .wait ? nil : client.pendingTarget ?? r?.target
         let display = step.map { temperature($0) } ?? "--°"
+        let casino = casinoActive && step != nil
         return VStack(spacing: 10) {
             HStack {
                 Label(r == nil ? "Awaiting status" : mode.title, systemImage: r == nil ? "antenna.radiowaves.left.and.right" : mode.icon)
@@ -160,17 +191,31 @@ struct Dashboard: View {
                     .transition(.opacity)
                 } else if client.controlsBusy {
                     ProgressView().controlSize(.small)
+                } else if casino, showJackpot {
+                    Label("JACKPOT!", systemImage: "sparkles")
+                        .font(.caption.weight(.heavy))
+                        .foregroundStyle(.yellow)
+                        .transition(.scale.combined(with: .opacity))
+                        .accessibilityLabel("Target temperature confirmed")
+                } else if casino {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.yellow.opacity(0.75))
+                        .accessibilityHidden(true)
                 }
             }
             HStack(spacing: 12) {
                 adjustment("minus", direction: -1, tint: mode.tint)
                 VStack(spacing: 2) {
                     Text(display)
-                        .font(.system(size: 72, weight: .light, design: .rounded))
+                        .font(.system(size: 72, weight: casino ? .heavy : .light,
+                                      design: casino ? .monospaced : .rounded))
                         .monospacedDigit()
                         .minimumScaleFactor(0.55)
+                        .foregroundStyle(casino ? Color.yellow : Color.primary)
+                        .shadow(color: casino ? .orange.opacity(0.45) : .clear, radius: casino ? 8 : 0)
                         .contentTransition(.numericText())
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: display)
+                        .animation(reduceMotion ? nil : (casino ? .spring(duration: 0.45, bounce: 0.35) : .easeInOut(duration: 0.18)),
+                                   value: display)
                         .accessibilityLabel("Target temperature")
                         .accessibilityValue(step == nil ? "Not active" : display)
                     Text("TARGET · °\(showCelsius ? "C" : "F")")
@@ -207,8 +252,16 @@ struct Dashboard: View {
                         .fill(LinearGradient(colors: [mode.tint.opacity(mode == .off ? 0 : 0.09), .clear],
                                              startPoint: .top, endPoint: .bottom))
                 }
+                .overlay {
+                    if casino {
+                        RoundedRectangle(cornerRadius: 24)
+                            .strokeBorder(Color.yellow.opacity(showJackpot ? 0.95 : 0.3), lineWidth: showJackpot ? 2 : 1)
+                            .shadow(color: .orange.opacity(showJackpot ? 0.7 : 0), radius: 8)
+                    }
+                }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: mode)
+        .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.25), value: showJackpot)
     }
 
     private func telemetry(_ title: String, icon: String, step: Int?) -> some View {
@@ -494,6 +547,13 @@ struct Dashboard: View {
                     Toggle("Match remote Fahrenheit rounding", isOn: $truncateFahrenheit)
                         .disabled(showCelsius)
                 }
+                if casinoUnlocked {
+                    Section("Extremely unnecessary features") {
+                        Toggle("Casino Mode", isOn: $casinoMode)
+                        Text("The house always heats. Cosmetic only — no changes to how your BedJet is controlled.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Section("Device clock") {
                     Toggle("Sync automatically", isOn: $autoClockSync)
                     Button("Sync clock now") { run { try await client.syncClock() } }
@@ -540,6 +600,18 @@ struct Dashboard: View {
                     }
                 }
                 Section("About") {
+                    Button {
+                        guard !casinoUnlocked else { return }
+                        versionTapCount += 1
+                        if versionTapCount == 7 {
+                            casinoUnlocked = true
+                            versionTapCount = 0
+                        }
+                    } label: {
+                        LabeledContent("Version", value: versionLabel)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     Text("BetterJet is an independent, unofficial app designed for compatibility with BedJet 3. We are not BedJet. Not affiliated with, endorsed by, or supported by BedJet.")
                     Text("GPL-3.0-only · Provided without warranty.")
                     Text("Copyright © 2026 BetterJet contributors")

@@ -151,6 +151,7 @@ final class BedJetClient: NSObject, ObservableObject {
     @Published private(set) var packetHex = ""
     @Published private(set) var bluetoothDiagnostics = ""
     @Published private(set) var pendingTarget: Int?
+    @Published private(set) var targetConfirmationCount = 0
     @Published private(set) var selectedMemory: Int?
     @Published private(set) var selectedBiorhythm: Int?
     @Published private(set) var memoryNames: [String?] = [nil, nil, nil]
@@ -496,7 +497,10 @@ final class BedJetClient: NSObject, ObservableObject {
                 while ready, connectionGeneration == generation, reading?.mode == mode,
                       temperatureQueue.desiredStep != nil, Date() < until {
                     if revision > before, reading?.target == step {
-                        if temperatureQueue.confirm(step: Int32(step)) { pendingTarget = nil }
+                        if temperatureQueue.confirm(step: Int32(step)) {
+                            pendingTarget = nil
+                            targetConfirmationCount += 1
+                        }
                         break
                     }
                     try await Task.sleep(for: .milliseconds(50))
