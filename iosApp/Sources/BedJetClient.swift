@@ -347,7 +347,8 @@ final class BedJetClient: NSObject, ObservableObject {
     }
 }
 
-extension BedJetClient: CBCentralManagerDelegate {
+// The central manager was created with queue:nil, so Bluetooth callbacks run on the main queue.
+extension BedJetClient: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard !demo else { return }
         switch central.state {
@@ -403,7 +404,7 @@ extension BedJetClient: CBCentralManagerDelegate {
     }
 }
 
-extension BedJetClient: CBPeripheralDelegate {
+extension BedJetClient: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard self.peripheral === peripheral else { return }
         guard error == nil, let service = peripheral.services?.first(where: {

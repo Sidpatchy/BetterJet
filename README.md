@@ -6,8 +6,10 @@ BetterJet is a working name, not a claim of trademark availability. BedJet
 is a trademark of its respective owner; this project is not affiliated with it.
 
 **Early development:** the implementation is based on the public protocol
-documentation and has not yet been tested on a physical BedJet or built with
-Xcode. Do not rely on it as your only means of controlling the device.
+documentation. The shared framework and SwiftUI executable have been
+cross-compiled and linked for arm64 iOS 17 on Linux, but have not yet been
+tested on a physical BedJet or built with Xcode. Do not rely on the app as
+your only means of controlling the device.
 
 ## Features in the initial implementation
 
@@ -56,6 +58,11 @@ xcross compose build
 
 The Darwin SDK must match the installed Swift toolchain. Xcode remains
 the reference build for App Intents metadata, signing and TestFlight.
+Use an xcross version with Kotlin/Native 2.4.20 support and iOS 17 deployment
+target support. Older xcross versions hard-code iOS 15 for the Swift runner;
+they can build `BedJetCore.framework` but cannot compile BetterJet's UI.
+On newer Apple SDKs, SwiftUI's `@State` macro also needs a compatible
+OpenAppleMacrosServer when compiling outside Xcode.
 
 GitHub Actions runs the Kotlin tests on Linux and builds unsigned iOS
 simulator and iPhone applications on macOS. The unsigned iPhone artifact
