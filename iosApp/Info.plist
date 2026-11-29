@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>BetterJet</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>BetterJet uses Bluetooth to control your BedJet locally.</string>
     <key>UIBackgroundModes</key>
