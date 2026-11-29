@@ -36,6 +36,7 @@ targets:
           cd "$SRCROOT/.."
           ./gradlew :shared:embedAndSignAppleFrameworkForXcode
         basedOnDependencyAnalysis: false
+        showEnvVars: false
 schemes:
   BetterJet:
     build:
